@@ -543,7 +543,7 @@ body{background:var(--bg);color:var(--text);font-family:var(--font);height:100vh
       <div class="topbar-info" id="bar-time">—</div>
       <div class="topbar-info" id="bar-cash-wrap">Cash: <span id="bar-cash" style="color:var(--green)">Rs 0</span></div>
       <div class="topbar-info">Bill# <span id="bar-billno" style="color:var(--text3)">001</span></div>
-      <div class="nav-dd nav-dd-right" id="dd-admin"><button class="nav-btn nav-dd-toggle" onclick="toggleNavDD('dd-admin',event)">⚙️ Admin ▾</button><div class="nav-dd-menu"><button class="dd-purple" id="btn-manage-staff" onclick="openStaffManager()">👥 Manage Users</button><button class="dd-orange" id="btn-manage-menu" onclick="openMenuManager()">🍽️ Manage Menu</button>
+      <div class="nav-dd nav-dd-right" id="dd-admin"><button class="nav-btn nav-dd-toggle" onclick="toggleNavDD('dd-admin',event)">⚙️ Admin ▾</button><div class="nav-dd-menu"><button class="dd-purple" id="btn-manage-staff" onclick="openStaffManager()">👥 Manage Users</button><button class="dd-purple" id="btn-change-pin" onclick="changeMyPin()">🔑 Change My PIN</button><button class="dd-orange" id="btn-manage-menu" onclick="openMenuManager()">🍽️ Manage Menu</button>
 <button class="dd-orange" id="nav-analytics-1" onclick="window.open('CrustNCheese-analytics.html','_blank')">≡ Analytics (Full Screen)</button>
 <button class="dd-orange" id="nav-analytics-2" onclick="toggleAnalyticsPanel()">☰ Analytics Panel</button><div class="nav-dd-divider"></div><button class="dd-danger" id="nav-closeshifts" onclick="closeAllShifts()">🔒 Close All Shifts &amp; Reset</button></div></div>
 <button class="logout-btn" onclick="doLogout()">LOGOUT</button>
@@ -1686,6 +1686,7 @@ const dealFlavorMap = {
 let activeBranch = (function(){ try { var b = localStorage.getItem('CrustNCheese_branch'); return (b && BRANCHES[b]) ? b : 'MULTAN'; } catch(e) { return 'MULTAN'; } })();
 let currentStaff = '';
 let currentStaffRole = '';
+let currentStaffId = null;
 let currentStaffPermissions = {};
 let shiftStart = null;
 let openingBalance = 0;
@@ -1871,6 +1872,7 @@ async function doLogin() {
 
   currentStaff = staffRecord.name;
 currentStaffRole = staffRecord.role;
+currentStaffId = staffRecord.id;
 currentStaffPermissions = staffRecord.permissions || {};
 {
   const _ssKey = 'CrustNCheese_shift_start_' + activeBranch + '_' + currentStaff;
@@ -2478,6 +2480,7 @@ function applyPOSPermissions() {
   if (cashWrap) cashWrap.style.display = (isAdmin || perms.view_totals !== false) ? '' : 'none';
   gate('nav-crosscheck', isAdmin);
   gate('btn-manage-menu', isAdmin);
+  gate('btn-change-pin', isAdmin);
   gate('btn-add-menu-item', isAdmin);
   gate('btn-add-deal', isAdmin);
   refreshNavDropdowns();
@@ -2514,6 +2517,7 @@ async function renderStaffTable() {
       <td><span class="status-badge ${s.role==='Admin'?'sb-out':'sb-preparing'}">${s.role||'Staff'}</span></td>
       <td><span class="status-badge ${s.active!==false?'sb-ready':'sb-waiting'}">${s.active!==false?'Active':'Disabled'}</span></td>
       <td style="white-space:nowrap;">
+        <button onclick="resetStaffPin('${s.id}','${s.name}')" style="padding:4px 9px;border-radius:6px;background:rgba(230,126,34,0.15);border:1px solid rgba(230,126,34,0.3);color:var(--orange);font-size:11px;font-weight:700;cursor:pointer;">🔐 PIN</button>
         <button onclick="toggleStaffPermRow('${s.id}')" style="padding:4px 9px;border-radius:6px;background:rgba(142,68,173,0.15);border:1px solid rgba(142,68,173,0.3);color:#bb77ff;font-size:11px;font-weight:700;cursor:pointer;">🔑 Access</button>
         <button onclick="toggleStaffActive('${s.id}', ${s.active === false})" style="padding:4px 9px;border-radius:6px;background:var(--surface2);border:1px solid var(--border);color:var(--text2);font-size:11px;font-weight:700;cursor:pointer;">${s.active === false ? 'Enable' : 'Disable'}</button>
         <button onclick="deleteStaffUser('${s.id}','${s.name}')" ${isSelf?'disabled':''} style="padding:4px 9px;border-radius:6px;background:rgba(192,57,43,0.15);border:1px solid rgba(192,57,43,0.3);color:var(--red);font-size:11px;font-weight:700;cursor:pointer;">🗑️</button>
@@ -2573,6 +2577,42 @@ async function createStaffUser() {
   document.getElementById('ns-pin').value = '';
   showToast(`Staff "${name}" added ✅`, 'success');
   renderStaffTable();
+}
+
+async function changeMyPin() {
+  if (!isOnline || !sb) { showToast('PIN change needs an internet connection', 'error'); return; }
+  if (!currentStaffId) { showToast('Please log out and log in again, then retry', 'error'); return; }
+
+  const oldPin = prompt('Enter your CURRENT PIN:');
+  if (oldPin === null) return;
+  const { data: me } = await sb.from('staff').select('id')
+    .eq('id', currentStaffId).eq('pin', oldPin.trim()).maybeSingle();
+  if (!me) { showToast('Current PIN is wrong', 'error'); return; }
+
+  const p1 = prompt('Enter NEW PIN (4-6 digits):');
+  if (p1 === null) return;
+  const newPin = p1.trim();
+  if (!/^\d{4,6}$/.test(newPin)) { showToast('PIN must be 4 to 6 digits', 'error'); return; }
+  if (newPin === oldPin.trim()) { showToast('New PIN is the same as the old one', 'error'); return; }
+
+  const p2 = prompt('Re-enter the NEW PIN to confirm:');
+  if (p2 === null || p2.trim() !== newPin) { showToast('PINs did not match — nothing changed', 'error'); return; }
+
+  const { data, error } = await sb.from('staff').update({ pin: newPin }).eq('id', currentStaffId).select();
+  if (error || !data || !data.length) { showToast('Could not change PIN — check connection / database permissions', 'error'); return; }
+  showToast('PIN changed ✅ — use the new PIN next login', 'success');
+}
+
+async function resetStaffPin(id, name) {
+  if (currentStaffRole !== 'Admin') { showToast('Only Admin can reset PINs', 'error'); return; }
+  if (!isOnline || !sb) { showToast('Needs an internet connection', 'error'); return; }
+  const p1 = prompt('Enter NEW PIN for "' + name + '" (4-6 digits):');
+  if (p1 === null) return;
+  const newPin = p1.trim();
+  if (!/^\d{4,6}$/.test(newPin)) { showToast('PIN must be 4 to 6 digits', 'error'); return; }
+  const { data, error } = await sb.from('staff').update({ pin: newPin }).eq('id', id).select();
+  if (error || !data || !data.length) { showToast('Could not reset PIN — check connection / database permissions', 'error'); return; }
+  showToast('PIN updated for ' + name + ' ✅', 'success');
 }
 
 async function toggleStaffActive(id, newState) {
@@ -5292,6 +5332,16 @@ async function printKitchenTicket() {
   saveTableOrder();
   saveCustomerRecord(); // always push the latest name/address for this number to Supabase
 
+  // Only print what the kitchen has NOT been given yet
+  const toPrint = currentOrder.items
+    .map(i => ({ ...i, _new: i.qty - (i.printedQty || 0) }))
+    .filter(i => !i.returned && i._new > 0);
+  if (!toPrint.length) {
+    showToast('Kitchen slip already printed — nothing new to send', 'error');
+    return;
+  }
+  const isRecall = currentOrder.items.some(i => (i.printedQty || 0) > 0);
+
   // Ensure the order is actually in kitchen_orders BEFORE we let the
   // cashier proceed to Print Bill / Collect & Clear.
   if (!currentOrder.id && !currentOrder.sentToKitchen) {
@@ -5310,22 +5360,9 @@ const custPhone = document.getElementById('order-customer-phone').value;
   // ✅ FIX 5: Token matches customer slip exactly
   const tokenNum = (type === 'Takeaway' && currentOrder.tokenNo) ? currentOrder.tokenNo : kotNum;
 
-  const itemsHTML = currentOrder.items.map(i => {
-    const addedQty = i.addedAfterKOT || 0;
-    const originalQty = i.qty - addedQty;
-    let qtyLine;
-    if (addedQty > 0 && originalQty > 0) {
-      qtyLine = `<div style="font-size:17px;font-weight:900;letter-spacing:0.3px;">${i.qty}x &nbsp;${i.name}</div>
-        <div style="font-size:13px;font-weight:800;color:#c0392b;margin-top:2px;padding-left:18px;">
-          (${originalQty} on original KOT ➕ ${addedQty} NEW — RECALLED AFTER KOT)
-        </div>`;
-    } else if (addedQty > 0) {
-      // entire line is new — wasn't on the original ticket at all
-      qtyLine = `<div style="font-size:17px;font-weight:900;letter-spacing:0.3px;">${i.qty}x &nbsp;${i.name}
-        <span style="color:#c0392b;">➕ NEW</span></div>`;
-    } else {
-      qtyLine = `<div style="font-size:17px;font-weight:900;letter-spacing:0.3px;">${i.qty}x &nbsp;${i.name}</div>`;
-    }
+  const itemsHTML = toPrint.map(i => {
+    const mark = isRecall ? '➕ ' : '';
+    const qtyLine = `<div style="font-size:${isRecall ? 19 : 17}px;font-weight:900;letter-spacing:0.3px;">${mark}${i._new}x &nbsp;${i.name}</div>`;
     return `<div style="display:flex;justify-content:space-between;align-items:flex-start;padding:6px 0;border-bottom:1px dashed #ccc;">
       <div style="flex:1;">
         ${qtyLine}
@@ -5334,6 +5371,13 @@ const custPhone = document.getElementById('order-customer-phone').value;
       </div>
     </div>`;
   }).join('');
+
+  const recallBanner = isRecall ? `
+    <div style="border:3px solid #000;border-radius:8px;padding:8px 10px;margin-bottom:10px;text-align:center;">
+      <div style="font-size:20px;font-weight:900;letter-spacing:1px;">⚠ ADDITIONAL ITEMS</div>
+      <div style="font-size:15px;font-weight:900;margin-top:3px;">${table} — NEW ITEMS ONLY</div>
+      <div style="font-size:12px;font-weight:700;margin-top:3px;">Do NOT remake the earlier order</div>
+    </div>` : '';
 
   let headerHTML = '';
 
@@ -5387,6 +5431,7 @@ const custPhone = document.getElementById('order-customer-phone').value;
       </div>
 
       ${headerHTML}
+      ${recallBanner}
 
       ${currentOrder.fromWeb ? `<div style="background:#d4af37;color:#000;text-align:center;font-size:11px;font-weight:900;padding:4px;border-radius:5px;margin-bottom:8px;letter-spacing:2px;">⚡ WEB / QR ORDER</div>` : ''}
 
@@ -5395,7 +5440,7 @@ const custPhone = document.getElementById('order-customer-phone').value;
       </div>
 
       <div style="border-top:2px solid #000;margin-top:6px;padding-top:5px;font-size:11px;text-align:center;font-weight:700;letter-spacing:1px;">
-        ${activeBranch} &nbsp;·&nbsp; KITCHEN &nbsp;·&nbsp; KOT #${kotNum}
+        ${activeBranch} &nbsp;·&nbsp; KITCHEN &nbsp;·&nbsp; KOT #${kotNum}${isRecall ? ' &nbsp;·&nbsp; ADDITIONAL' : ''}
       </div>
 
     </div>`;
@@ -5404,7 +5449,7 @@ const custPhone = document.getElementById('order-customer-phone').value;
     window.print();
     document.getElementById('print-area').innerHTML = '';
     // Ticket printed — clear the "added after KOT" markers now that kitchen has seen them
-    currentOrder.items.forEach(i => { delete i.addedAfterKOT; });
+    currentOrder.items.forEach(i => { delete i.addedAfterKOT; if (!i.returned) i.printedQty = i.qty; });
     currentOrder.needsKitchenUpdate = false;
     saveTableOrder();
     updateActionButtonsState();
