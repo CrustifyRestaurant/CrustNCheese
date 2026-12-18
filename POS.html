@@ -6796,7 +6796,11 @@ const totalSales = orders.filter(o=>!['cash-in','cash-out'].includes(o.method)).
       <td>${new Date(o.time).toLocaleTimeString('en-PK',{hour:'2-digit',minute:'2-digit',hour12:true})}</td>
 <td>${(o.deliveryAddress || o.delivery_address || (o.table||o.type||'').replace('-',' '))} <span style="color:var(--text3);font-size:12px;">(${o.type})</span></td>
 <td style="color:var(--text2);font-size:12px;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${(() => {
-  if (o.method === 'return') return '↩ ' + (o.returnReason || 'Return');
+  if (['return','void','discarded','deleted-delivery','item-void'].includes(o.method)) {
+    const lbl = { 'return':'↩ Return', 'void':'🗑️ Void', 'discarded':'🚫 Discarded', 'deleted-delivery':'🗑️ Deleted Delivery', 'item-void':'➖ Item Removed' }[o.method];
+    const what = (o.items && o.items.length && o.items[0].name) ? o.items.map(i => i.qty + 'x ' + i.name).join(', ') : (o.itemsText || o.items_text || '');
+    return lbl + ' — Reason: ' + (o.returnReason || 'No reason given') + (what ? ' (' + what + ')' : '');
+  }
   if (o.items && o.items.length && o.items[0].name) return o.items.map(i => i.qty + 'x ' + i.name).join(', ');
   const raw = o.itemsText || o.items_text || '';
   if (!raw) return '—';
@@ -6847,6 +6851,7 @@ async function loadCashForRange(fromVal, toVal) {
     deliveryCharge: t.delivery_charge || 0,
     splitCash: t.split_cash || 0, splitCard: t.split_card || 0,
     subtotal: t.subtotal || 0, sc: t.sc || 0, disc: t.discount || 0,
+    returnReason: t.return_reason || '',
     kitchenOrderId: t.kitchen_order_id || null
   }));
 
@@ -7758,7 +7763,7 @@ async function loadHistoryForRange(fromDateTime, toDateTime) {
 
   try {
     const { data } = await sb.from('shift_transactions')
-      .select('id, bill_no, type, table_loc, items_text, total, method, created_at, staff, date, split_cash, split_card, sc, discount, delivery_charge, subtotal, kitchen_order_id')
+      .select('id, bill_no, type, table_loc, items_text, total, method, created_at, staff, date, split_cash, split_card, sc, discount, delivery_charge, subtotal, kitchen_order_id, return_reason')
       .eq('branch', branch)
       .gte('created_at', _dtLocalToISO(fromDateTime)).lte('created_at', _dtLocalToISO(toDateTime))
       .order('created_at', { ascending: true });
@@ -7925,7 +7930,7 @@ async function loadHistoryForRange(fromDateTime, toDateTime) {
                   <td>${new Date(t.created_at).toLocaleTimeString('en-PK',{hour:'2-digit',minute:'2-digit',hour12:true})}</td>
                   <td style="color:var(--text2);">${t.staff||'—'}</td>
                   <td>${t.type||'—'}</td>
-                  <td style="color:var(--text2);font-size:12px;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${t.items_text||'—'}</td>
+                  <td style="color:var(--text2);font-size:12px;max-width:280px;" title="${(t.return_reason||'').replace(/"/g,'&quot;')}">${t.items_text||'—'}${(['void','return','discarded','deleted-delivery','item-void'].includes(t.method) && t.return_reason) ? '<div style="color:var(--red);font-weight:700;margin-top:2px;">Reason: ' + String(t.return_reason).replace(/</g,'&lt;') + '</div>' : ''}</td>
                   <td><span class="tx-type tx-sale">${t.method||'—'}</span></td>
                   <td style="text-align:right;font-weight:700;color:${t.total<0?'var(--red)':'var(--green)'};">Rs ${Math.abs(t.total)}</td>
                   ${currentStaffRole==='Admin'?`<td style="text-align:center;padding:4px 8px;"><button onclick="openAdminTxModal('${t.bill_no}',false,'${t.date}','${branch}')" style="padding:2px 8px;border-radius:4px;border:1px solid rgba(142,68,173,0.4);background:rgba(142,68,173,0.1);color:#bb77ff;font-size:11px;cursor:pointer;">⚙️</button></td>`:'<td></td>'}
